@@ -331,6 +331,65 @@ export function sendToFoundation(state, source) {
   return moveCards(state, source, { zone: 'foundation', suit: card.suit });
 }
 
+/**
+ * Finds the best legal destination for a single-tap auto-move.
+ * Priority:
+ * 1. Matching Foundation (for single cards from Waste or bottom of Tableau)
+ * 2. Non-empty Tableau column (descending rank, alternating color)
+ * 3. Empty Tableau column (for Kings; skips pointless empty-to-empty King hops)
+ */
+export function findAutoMoveTarget(state, source) {
+  if (state.status !== 'playing') return null;
+
+  let moving = [];
+  if (source.zone === 'waste') {
+    if (state.waste.length === 0) return null;
+    moving = [state.waste[state.waste.length - 1]];
+  } else if (source.zone === 'foundation') {
+    const pile = state.foundations[source.suit];
+    if (!pile || pile.length === 0) return null;
+    moving = [pile[pile.length - 1]];
+  } else if (source.zone === 'tableau') {
+    const col = state.tableau[source.col];
+    if (!col || !isValidTableauSection(col, source.index)) return null;
+    moving = col.slice(source.index);
+  } else {
+    return null;
+  }
+
+  const lead = moving[0];
+
+  // 1. Foundation first for single cards (from Waste or bottom of Tableau)
+  if (moving.length === 1 && source.zone !== 'foundation') {
+    if (canPlaceOnFoundation(lead, state.foundations[lead.suit], lead.suit)) {
+      return { zone: 'foundation', suit: lead.suit };
+    }
+  }
+
+  // 2. Non-empty Tableau columns
+  for (let colIdx = 0; colIdx < 7; colIdx += 1) {
+    if (source.zone === 'tableau' && source.col === colIdx) continue;
+    const destCol = state.tableau[colIdx];
+    if (destCol.length > 0 && canPlaceOnTableau(lead, destCol)) {
+      return { zone: 'tableau', col: colIdx };
+    }
+  }
+
+  // 3. Empty Tableau columns (Kings)
+  const isBaseKingOnTableau = source.zone === 'tableau' && source.index === 0 && lead.rank === 13;
+  if (!isBaseKingOnTableau) {
+    for (let colIdx = 0; colIdx < 7; colIdx += 1) {
+      if (source.zone === 'tableau' && source.col === colIdx) continue;
+      const destCol = state.tableau[colIdx];
+      if (destCol.length === 0 && canPlaceOnTableau(lead, destCol)) {
+        return { zone: 'tableau', col: colIdx };
+      }
+    }
+  }
+
+  return null;
+}
+
 export function undo(state) {
   if (state.history.length === 0) return { ok: false };
   const prev = state.history.pop();

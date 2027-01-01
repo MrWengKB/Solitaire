@@ -10,6 +10,7 @@ import {
   drawOrRecycle,
   moveCards,
   sendToFoundation,
+  findAutoMoveTarget,
   undo,
   canAutoComplete,
   getNextAutoCompleteMove,
@@ -219,6 +220,49 @@ function testRestartPreservesDeal() {
   assert.equal(restarted.waste.length, 0);
 }
 
+function testSingleTapAutoMoveTarget() {
+  const state = createGame({ drawMode: 1 });
+  state.tableau = [
+    [card('spades', 10, false), card('hearts', 7, true), card('clubs', 6, true)],
+    [card('spades', 8, true)],
+    [card('hearts', 1, true)],
+    [card('diamonds', 13, true)],
+    [],
+    [],
+    [],
+  ];
+  state.waste = [card('clubs', 1, true)];
+  state.stock = [];
+
+  // Single card Ace on Tableau -> prefers Foundation
+  assert.deepEqual(findAutoMoveTarget(state, { zone: 'tableau', col: 2, index: 0 }), {
+    zone: 'foundation',
+    suit: 'hearts',
+  });
+
+  // Single card Ace on Waste -> prefers Foundation
+  assert.deepEqual(findAutoMoveTarget(state, { zone: 'waste' }), {
+    zone: 'foundation',
+    suit: 'clubs',
+  });
+
+  // Multi-card section (H7 + C6) -> moves to S8 on col 1
+  assert.deepEqual(findAutoMoveTarget(state, { zone: 'tableau', col: 0, index: 1 }), {
+    zone: 'tableau',
+    col: 1,
+  });
+
+  // Base King on col 3 (index 0) -> skips pointless empty-to-empty hop
+  assert.equal(findAutoMoveTarget(state, { zone: 'tableau', col: 3, index: 0 }), null);
+
+  // Buried King on col 3 (index 1) -> moves to empty col 4
+  state.tableau[3] = [card('clubs', 9, false), card('diamonds', 13, true)];
+  assert.deepEqual(findAutoMoveTarget(state, { zone: 'tableau', col: 3, index: 1 }), {
+    zone: 'tableau',
+    col: 4,
+  });
+}
+
 testInitialDeal();
 testDraw1AndUnlimitedRecycleOrder();
 testDraw3Mode();
@@ -226,5 +270,6 @@ testTableauSectionMovesAndFlip();
 testDoubleTapToFoundationAndUndo();
 testAutoCompleteConditionsAndWin();
 testRestartPreservesDeal();
+testSingleTapAutoMoveTarget();
 
 console.log('All Solitaire engine tests passed!');

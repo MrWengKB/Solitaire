@@ -11,6 +11,7 @@ import {
   drawOrRecycle,
   moveCards,
   sendToFoundation,
+  findAutoMoveTarget,
   undo,
   canAutoComplete,
   getNextAutoCompleteMove,
@@ -103,11 +104,10 @@ let elapsedSec = 0;
 let timerId = null;
 let hasRecordedGameStart = false;
 let toastTimer = null;
-let selection = null; // { zone: 'tableau'|'waste'|'foundation', col?, index?, suit? }
 let isAutoCompleting = false;
 let softLockDismissed = false;
 let activeDrag = null;
-let lastTap = null; // { key, time, x, y }
+let isAnimatingMove = false;
 
 sound.setEnabled(prefs.soundEnabled);
 
@@ -232,22 +232,6 @@ function buildCardBackEl() {
   return el;
 }
 
-function isCardSelected(zone, info) {
-  if (!selection || selection.zone !== zone) return false;
-  if (zone === 'waste') return true;
-  if (zone === 'foundation') return selection.suit === info.suit;
-  if (zone === 'tableau') {
-    return selection.col === info.col && info.index >= selection.index;
-  }
-  return false;
-}
-
-function sourceKey(source) {
-  if (source.zone === 'waste') return 'waste';
-  if (source.zone === 'foundation') return `foundation-${source.suit}`;
-  return `tableau-${source.col}-${source.index}`;
-}
-
 function getSourceCards(source) {
   if (source.zone === 'waste') {
     return state.waste.length ? [state.waste[state.waste.length - 1]] : [];
@@ -270,22 +254,19 @@ function render() {
   els.timerValue.textContent = formatTime(elapsedSec);
   els.btnUndo.disabled = state.history.length === 0 || isAutoCompleting;
 
-  // Stock
+  // Stock (rendered as a single unified face-down deck with layered edge thickness)
   els.stockPile.innerHTML = '';
   if (state.stock.length > 0) {
-    if (state.stock.length > 10) {
-      const d2 = buildCardBackEl();
-      d2.classList.add('stock-depth-2');
-      els.stockPile.appendChild(d2);
+    const deckCard = buildCardBackEl();
+    deckCard.style.cursor = 'pointer';
+    if (state.stock.length > 14) {
+      deckCard.classList.add('deck-thick');
+    } else if (state.stock.length > 5) {
+      deckCard.classList.add('deck-medium');
+    } else if (state.stock.length > 1) {
+      deckCard.classList.add('deck-thin');
     }
-    if (state.stock.length > 3) {
-      const d1 = buildCardBackEl();
-      d1.classList.add('stock-depth-1');
-      els.stockPile.appendChild(d1);
-    }
-    const topBack = buildCardBackEl();
-    topBack.style.cursor = 'pointer';
-    els.stockPile.appendChild(topBack);
+    els.stockPile.appendChild(deckCard);
   } else {
     const rec = document.createElement('div');
     rec.className = `recycle-indicator${state.waste.length === 0 ? ' disabled' : ''}`;
@@ -298,10 +279,10 @@ function render() {
     els.stockPile.appendChild(rec);
   }
 
-  // Waste (fanned in Draw 3, single in Draw 1)
+  // Waste (always show latest drawn card + up to 2 previously drawn cards underneath with margin)
   els.wastePile.innerHTML = '';
   if (state.waste.length > 0) {
-    const visibleCount = state.drawMode === 3 ? Math.min(3, Math.max(1, state.wasteVisibleCount), state.waste.length) : 1;
+    const visibleCount = Math.min(3, state.waste.length);
     const startIdx = state.waste.length - visibleCount;
     const { cardW } = getCardPixelMetrics();
     const fanStep = Math.round(cardW * 0.28);
@@ -318,9 +299,6 @@ function render() {
       if (!isTop) {
         cardEl.classList.add('waste-under');
       } else {
-        if (isCardSelected('waste', {})) {
-          cardEl.classList.add('selected');
-        }
         attachCardPointerHandlers(cardEl, { zone: 'waste' });
       }
 
@@ -342,9 +320,6 @@ function render() {
     } else {
       const topCard = pile[pile.length - 1];
       const cardEl = buildCardFaceEl(topCard);
-      if (isCardSelected('foundation', { suit })) {
-        cardEl.classList.add('selected');
-      }
       attachCardPointerHandlers(cardEl, { zone: 'foundation', suit });
       slot.appendChild(cardEl);
     }
@@ -374,9 +349,6 @@ function render() {
       let cardEl;
       if (card.faceUp) {
         cardEl = buildCardFaceEl(card);
-        if (isCardSelected('tableau', { col: colIdx, index: cardIdx })) {
-          cardEl.classList.add('selected');
-        }
         attachCardPointerHandlers(cardEl, { zone: 'tableau', col: colIdx, index: cardIdx });
       } else {
         cardEl = buildCardBackEl();
@@ -399,7 +371,7 @@ function render() {
 
 function attachCardPointerHandlers(cardEl, source) {
   cardEl.addEventListener('pointerdown', (e) => {
-    if (isAutoCompleting || state.status !== 'playing') return;
+    if (isAutoCompleting || isAnimatingMove || state.status !== 'playing') return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
 
     const cards = getSourceCards(source);
@@ -599,7 +571,6 @@ function finishDrag(e, cancelled = false) {
 
       markGameStartedIfNeeded();
       const res = moveCards(state, drag.source, target);
-      selection = null;
       softLockDismissed = false;
 
       if (res.ok) {
@@ -636,108 +607,115 @@ function finishDrag(e, cancelled = false) {
     return;
   }
 
-  // Not dragged -> Tap!
+  // Not dragged -> Single tap auto-move!
   if (!cancelled) {
-    handleCardTap(drag.source, drag.cardEl, e.clientX, e.clientY);
+    handleCardTap(drag.source, drag.cardEl);
   }
 }
 
 window.addEventListener('pointerup', (e) => finishDrag(e, false));
 window.addEventListener('pointercancel', (e) => finishDrag(e, true));
 
-function handleCardTap(source, cardEl, clientX, clientY) {
-  const now = performance.now();
-  const key = sourceKey(source);
-
-  const isDoubleTap =
-    lastTap &&
-    lastTap.key === key &&
-    now - lastTap.time < 340 &&
-    Math.hypot(clientX - lastTap.x, clientY - lastTap.y) < 32;
-
-  if (isDoubleTap) {
-    lastTap = null;
-    handleDoubleTapToFoundation(source, cardEl);
-    return;
-  }
-
-  lastTap = { key, time: now, x: clientX, y: clientY };
-
-  // Single Tap: STRICTLY selection only (toggle if tapping already-selected card). Never auto-move.
-  if (selection && sourceKey(selection) === key) {
-    selection = null;
-  } else {
-    selection = { ...source };
-    sound.select();
-  }
-  render();
-}
-
-function animateCardFlight(card, fromRect, toRect, duration = 240) {
+function animateStackFlight(cards, fromRect, toRect, step, duration = 210) {
   return new Promise((resolve) => {
-    const flyEl = buildCardFaceEl(card);
-    flyEl.classList.add('fly-card');
-    flyEl.style.left = `${fromRect.left}px`;
-    flyEl.style.top = `${fromRect.top}px`;
-    flyEl.style.width = `${fromRect.width}px`;
-    flyEl.style.height = `${fromRect.height}px`;
-    flyEl.style.transitionDuration = `${duration}ms`;
+    const stackEl = document.createElement('div');
+    stackEl.className = 'fly-stack';
+    stackEl.style.left = `${fromRect.left}px`;
+    stackEl.style.top = `${fromRect.top}px`;
+    stackEl.style.transitionDuration = `${duration}ms`;
 
-    els.flyLayer.appendChild(flyEl);
-    // Force reflow
-    flyEl.getBoundingClientRect();
+    cards.forEach((card, i) => {
+      const face = buildCardFaceEl(card);
+      face.style.top = `${i * step}px`;
+      face.style.zIndex = String(i + 1);
+      stackEl.appendChild(face);
+    });
+
+    els.flyLayer.appendChild(stackEl);
+    stackEl.getBoundingClientRect();
 
     const dx = toRect.left - fromRect.left;
     const dy = toRect.top - fromRect.top;
-    flyEl.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+    stackEl.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
 
     setTimeout(() => {
-      flyEl.remove();
+      stackEl.remove();
       resolve();
     }, duration + 20);
   });
 }
 
-async function handleDoubleTapToFoundation(source, cardEl) {
-  // Only top of Waste or bottom-most face-up card of Tableau can double-tap to Foundation
-  const isEligible =
-    source.zone === 'waste' ||
-    (source.zone === 'tableau' && source.index === state.tableau[source.col].length - 1);
-
-  if (!isEligible) {
+async function handleCardTap(source, cardEl) {
+  const target = findAutoMoveTarget(state, source);
+  if (!target) {
     triggerShake(cardEl);
     sound.invalid();
     return;
   }
 
-  const fromRect = cardEl.getBoundingClientRect();
-  const card =
-    source.zone === 'waste'
-      ? state.waste[state.waste.length - 1]
-      : state.tableau[source.col][source.index];
+  const cards = getSourceCards(source);
+  if (cards.length === 0) return;
 
-  const toRect = els.foundations[card.suit].getBoundingClientRect();
+  const fromRect = cardEl.getBoundingClientRect();
+  const { cardH } = getCardPixelMetrics();
+  let step = Math.max(22, Math.round(cardH * 0.27));
+  if (source.zone === 'tableau') {
+    step = computeColumnOffsets(state.tableau[source.col]).faceUpStep;
+  }
+
+  const destPrevLen = target.zone === 'tableau' ? state.tableau[target.col].length : 0;
 
   markGameStartedIfNeeded();
-  const res = sendToFoundation(state, source);
+  const res = moveCards(state, source, target);
   if (!res.ok) {
     triggerShake(cardEl);
     sound.invalid();
     return;
   }
 
-  selection = null;
   softLockDismissed = false;
-  sound.foundation(card.rank);
+  if (res.targetZone === 'foundation') {
+    sound.foundation(res.cards[0].rank);
+  } else if (res.flipped) {
+    sound.flip();
+  } else {
+    sound.place();
+  }
 
-  // Render updated state, temporarily hide newly placed card on foundation during flight
+  isAnimatingMove = true;
   render();
-  const destCardEl = els.foundations[card.suit].querySelector('.card');
-  if (destCardEl) destCardEl.style.visibility = 'hidden';
 
-  await animateCardFlight(card, fromRect, toRect, 220);
+  // Locate newly placed card(s) at destination to get exact target rect & hide during flight
+  let toRect;
+  const hiddenDestEls = [];
+  if (target.zone === 'foundation') {
+    const slot = els.foundations[res.targetSuit];
+    toRect = slot.getBoundingClientRect();
+    const destCard = slot.querySelector('.card');
+    if (destCard) {
+      destCard.style.visibility = 'hidden';
+      hiddenDestEls.push(destCard);
+    }
+  } else {
+    const colEl = els.tableauCols[target.col];
+    const wraps = colEl.querySelectorAll('.tableau-card-wrap');
+    const firstMovedWrap = wraps[destPrevLen];
+    toRect = firstMovedWrap ? firstMovedWrap.getBoundingClientRect() : colEl.getBoundingClientRect();
+    for (let i = destPrevLen; i < wraps.length; i += 1) {
+      const c = wraps[i].querySelector('.card');
+      if (c) {
+        c.style.visibility = 'hidden';
+        hiddenDestEls.push(c);
+      }
+    }
+  }
 
-  if (destCardEl) destCardEl.style.visibility = '';
+  await animateStackFlight(res.cards, fromRect, toRect, step, 200);
+
+  hiddenDestEls.forEach((el) => {
+    el.style.visibility = '';
+  });
+  isAnimatingMove = false;
   postMoveChecks(res);
 }
 
@@ -751,9 +729,7 @@ function triggerShake(el) {
 /* ---------------- Stock, Undo, Auto-Complete, Win & Soft Lock ---------------- */
 
 function handleStockTap() {
-  if (isAutoCompleting || state.status !== 'playing') return;
-  selection = null;
-  lastTap = null;
+  if (isAutoCompleting || isAnimatingMove || state.status !== 'playing') return;
 
   if (state.stock.length === 0 && state.waste.length === 0) return;
 
@@ -772,11 +748,9 @@ function handleStockTap() {
 }
 
 function handleUndo() {
-  if (isAutoCompleting || state.history.length === 0) return;
+  if (isAutoCompleting || isAnimatingMove || state.history.length === 0) return;
   const res = undo(state);
   if (!res.ok) return;
-  selection = null;
-  lastTap = null;
   softLockDismissed = false;
   sound.undo();
   hideModals();
@@ -786,7 +760,6 @@ function handleUndo() {
 async function runAutoComplete() {
   if (isAutoCompleting || !canAutoComplete(state)) return;
   isAutoCompleting = true;
-  selection = null;
   els.autoCompleteBar.classList.add('hidden');
   els.btnUndo.disabled = true;
 
@@ -808,7 +781,7 @@ async function runAutoComplete() {
     const destCardEl = els.foundations[next.card.suit].querySelector('.card');
     if (destCardEl) destCardEl.style.visibility = 'hidden';
 
-    animateCardFlight(next.card, fromRect, toRect, 180).then(() => {
+    animateStackFlight([next.card], fromRect, toRect, 0, 180).then(() => {
       if (destCardEl) destCardEl.style.visibility = '';
     });
 
@@ -864,8 +837,7 @@ function updateSettingsUI() {
 
 function startNewGame(drawMode = prefs.drawMode) {
   isAutoCompleting = false;
-  selection = null;
-  lastTap = null;
+  isAnimatingMove = false;
   softLockDismissed = false;
   hasRecordedGameStart = false;
   elapsedSec = 0;
@@ -879,8 +851,7 @@ function startNewGame(drawMode = prefs.drawMode) {
 function handleRestart() {
   if (!state) return;
   isAutoCompleting = false;
-  selection = null;
-  lastTap = null;
+  isAnimatingMove = false;
   softLockDismissed = false;
   elapsedSec = 0;
   hideModals();
@@ -898,16 +869,6 @@ els.stockPile.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' || e.key === ' ') {
     e.preventDefault();
     handleStockTap();
-  }
-});
-
-// Clicking empty felt clears selection
-els.tableArea.addEventListener('pointerdown', (e) => {
-  if (e.target === els.tableArea || e.target.classList.contains('board-container') || e.target.classList.contains('tableau-row')) {
-    if (selection) {
-      selection = null;
-      render();
-    }
   }
 });
 

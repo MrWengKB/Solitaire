@@ -14,10 +14,9 @@ A clean, touch-friendly digital adaptation of classic Klondike Solitaire with ze
 
 ## Controls
 
-- **Single Tap:** Selects a face-up Tableau card and all cards legally stacked beneath it (strictly selection—never auto-moves).
+- **Single Tap:** Automatically moves any playable card (top Waste card, bottom Tableau card, or Foundation card) or face-up Tableau section to a legal destination (Foundation first for single cards, otherwise Tableau). Shakes briefly if no legal move exists.
 - **Drag & Drop:** Drag any playable card or Tableau section smoothly across the screen; valid drops snap into place and invalid drops spring back smoothly.
-- **Double-Tap:** Double-tap the top Waste card or the bottom-most face-up card of a Tableau column to send it to its matching Foundation (shakes briefly if illegal).
-- **Tap Stock:** Deals 1 or 3 cards to Waste, or recycles Waste back into Stock when empty (`Space` on desktop).
+- **Tap Stock:** Deals 1 or 3 cards to the Waste pile (showing the latest drawn card with up to 2 previously drawn cards fanned underneath), or recycles Waste back into Stock when empty (`Space` on desktop).
 
 ## Project Structure
 
