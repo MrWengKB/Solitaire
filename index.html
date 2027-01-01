@@ -12,11 +12,182 @@
 </script>
 <!-- GA-END -->
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Solitaire</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Solitaire · Classic Klondike</title>
+  <meta name="description" content="Classic Klondike Solitaire with Draw 1 & Draw 3 modes, smooth touch section dragging, double-tap to foundation, unlimited undo, and auto-complete." />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <link rel="icon" type="image/png" sizes="32x32" href="favicon.png" />
+  <link rel="shortcut icon" href="favicon.ico" />
+  <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <h1>Solitaire</h1>
-  <p>Coming soon...</p>
+  <div class="app-shell">
+    <!-- Top Header / Status Bar -->
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-icon" aria-hidden="true">♠</span>
+        <h1 class="brand-title">Solitaire</h1>
+        <button id="modeBadge" class="mode-badge" type="button" title="Change draw mode">Draw 1</button>
+      </div>
+
+      <div class="stats-bar" aria-label="Game Timer">
+        <div class="stat-pill" title="Elapsed Time">
+          <span class="stat-label">Time</span>
+          <span id="timerValue" class="stat-value">00:00</span>
+        </div>
+      </div>
+
+      <div class="actions-bar">
+        <button id="btnUndo" class="btn btn-ghost" type="button" title="Undo (Z)" disabled>Undo</button>
+        <button id="btnRestart" class="btn btn-ghost" type="button" title="Restart current deal">Restart</button>
+        <button id="btnNewGame" class="btn btn-primary" type="button" title="Start a new deal (N)">New Deal</button>
+        <button id="btnSettings" class="btn btn-icon" type="button" title="Settings" aria-label="Settings">⚙</button>
+      </div>
+    </header>
+
+    <!-- Main Felt Table -->
+    <main class="table-area" id="tableArea">
+      <div class="board-container">
+        <!-- Top Row: Stock, Waste, Spacer, 4 Foundations -->
+        <section class="top-row" aria-label="Stock, Waste, and Foundations">
+          <div class="pile-cell">
+            <div id="stockPile" class="pile-slot stock-slot" role="button" tabindex="0" aria-label="Stock pile"></div>
+          </div>
+
+          <div class="pile-cell waste-cell">
+            <div id="wastePile" class="pile-slot waste-slot" aria-label="Waste pile"></div>
+          </div>
+
+          <div class="pile-cell spacer-cell" aria-hidden="true"></div>
+
+          <div class="pile-cell">
+            <div id="foundation-spades" class="pile-slot foundation-slot" data-suit="spades" aria-label="Spades foundation"></div>
+          </div>
+          <div class="pile-cell">
+            <div id="foundation-hearts" class="pile-slot foundation-slot" data-suit="hearts" aria-label="Hearts foundation"></div>
+          </div>
+          <div class="pile-cell">
+            <div id="foundation-diamonds" class="pile-slot foundation-slot" data-suit="diamonds" aria-label="Diamonds foundation"></div>
+          </div>
+          <div class="pile-cell">
+            <div id="foundation-clubs" class="pile-slot foundation-slot" data-suit="clubs" aria-label="Clubs foundation"></div>
+          </div>
+        </section>
+
+        <!-- Tableau: 7 Columns -->
+        <section class="tableau-row" id="tableauBoard" aria-label="Tableau columns">
+          <div class="tableau-col" data-col="0"></div>
+          <div class="tableau-col" data-col="1"></div>
+          <div class="tableau-col" data-col="2"></div>
+          <div class="tableau-col" data-col="3"></div>
+          <div class="tableau-col" data-col="4"></div>
+          <div class="tableau-col" data-col="5"></div>
+          <div class="tableau-col" data-col="6"></div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <!-- Auto-Complete Floating Prompt -->
+  <div id="autoCompleteBar" class="autocomplete-bar hidden">
+    <button id="btnAutoComplete" class="btn btn-primary btn-autocomplete" type="button">
+      <span aria-hidden="true">✨</span>
+      <span>Auto-Complete</span>
+    </button>
+  </div>
+
+  <!-- Floating Drag & Flying Animation Layers -->
+  <div id="dragLayer" class="drag-layer" aria-hidden="true"></div>
+  <div id="flyLayer" class="fly-layer" aria-hidden="true"></div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <!-- Settings Modal -->
+  <div id="settingsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="settingsTitle">Settings</h2>
+        <button id="btnCloseSettings" class="modal-close" type="button" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-title">Deal Mode</div>
+            <div class="setting-desc">Switching deal mode starts a new game</div>
+          </div>
+          <div class="segmented" role="group" aria-label="Deal mode">
+            <button type="button" class="seg-btn" data-setting="drawMode" data-value="1">Draw 1 (Easy)</button>
+            <button type="button" class="seg-btn" data-setting="drawMode" data-value="3">Draw 3 (Classic)</button>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-title">Sound Effects</div>
+            <div class="setting-desc">Subtle card deal, flip, and foundation chimes</div>
+          </div>
+          <div class="segmented" role="group" aria-label="Sound effects">
+            <button type="button" class="seg-btn" data-setting="soundEnabled" data-value="true">On</button>
+            <button type="button" class="seg-btn" data-setting="soundEnabled" data-value="false">Off</button>
+          </div>
+        </div>
+
+        <div class="stats-summary">
+          <div class="summary-item">
+            <span class="summary-label">Won / Played</span>
+            <span id="statWinRate" class="summary-val">0 / 0</span>
+          </div>
+          <div class="summary-item">
+            <span class="summary-label">Best Time</span>
+            <span id="statBestTime" class="summary-val">--:--</span>
+          </div>
+        </div>
+
+        <div class="rules-note">
+          <strong>Controls:</strong> Tap a face-up card to select it and all cards beneath it. Drag any playable card or stack to move it. <strong>Double-tap</strong> a top card to send it to its Foundation. Stock recycles unlimited times.
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Victory Modal -->
+  <div id="winModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="winTitle">
+    <div class="modal-card modal-center">
+      <div class="modal-emoji" aria-hidden="true">🏆</div>
+      <h2 id="winTitle">You Win!</h2>
+      <p class="modal-subtitle">All 52 cards cleared to the Foundations</p>
+      <div class="result-grid">
+        <div class="result-box">
+          <span class="result-label">Time</span>
+          <span id="winTime" class="result-value">00:00</span>
+        </div>
+        <div class="result-box">
+          <span class="result-label">Mode</span>
+          <span id="winMode" class="result-value">Draw 1</span>
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button id="btnWinNewGame" class="btn btn-primary btn-lg" type="button">Play Again</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Soft Lock Modal -->
+  <div id="softLockModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="softLockTitle">
+    <div class="modal-card modal-center">
+      <div class="modal-emoji" aria-hidden="true">🃏</div>
+      <h2 id="softLockTitle">No Moves Left</h2>
+      <p class="modal-subtitle">No constructive moves remain on the table or stock.</p>
+      <div class="modal-actions modal-actions-row">
+        <button id="btnSoftLockUndo" class="btn btn-ghost" type="button">Undo</button>
+        <button id="btnSoftLockRestart" class="btn btn-ghost" type="button">Restart</button>
+        <button id="btnSoftLockNew" class="btn btn-primary" type="button">New Deal</button>
+      </div>
+      <button id="btnSoftLockDismiss" class="btn-link" type="button">Keep Looking</button>
+    </div>
+  </div>
+
+  <script type="module" src="js/app.js"></script>
 </body>
 </html>
